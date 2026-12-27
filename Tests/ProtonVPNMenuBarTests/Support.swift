@@ -113,6 +113,13 @@ struct Harness {
     let network: FakeNetwork
     let defaults: UserDefaults
     let admin: AdminPrompt
+    let reports: Reports
+
+    /// The errors the app would have sent to Sentry.
+    final class Reports: @unchecked Sendable {
+        var errors: [Error] = []
+        var problems: [CLIProblem] { errors.compactMap { $0 as? CLIProblem } }
+    }
 
     final class AdminPrompt: @unchecked Sendable {
         var commands: [String] = []
@@ -128,6 +135,8 @@ struct Harness {
         let admin = AdminPrompt()
         self.admin = admin
         let network = network
+        let reports = Reports()
+        self.reports = reports
         vpn = VPN(environment: AppEnvironment(
             vpnPath: fake.path, connectionDirectory: fake.connection, settingsDirectory: fake.settings,
             forwardedPortDirectory: fake.forwardedPort,
@@ -135,7 +144,8 @@ struct Harness {
             runAsAdministrator: { command in
                 admin.commands.append(command)
                 return admin.result
-            }))
+            },
+            report: { reports.errors.append($0) }))
     }
 }
 

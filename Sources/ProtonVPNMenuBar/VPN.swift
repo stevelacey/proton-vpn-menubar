@@ -71,6 +71,7 @@ final class VPN: ObservableObject {
 
     /// Starts watching the connection and settings, and loads everything.
     func start() {
+        if !environment.cliInstalled { report(CLIProblem.notFound) }
         // Without this, App Nap stretches the poll below to minutes while the panel is closed.
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching the VPN connection")
@@ -191,13 +192,56 @@ final class VPN: ObservableObject {
 
     /// Runs `protonvpn` with these arguments, returning its exit status and output.
     func command(_ arguments: [String], started: (@Sendable (Process) -> Void)? = nil) async -> (Int32, String) {
-        await runVPN(environment.vpnPath, arguments, started: started)
+        let (code, output) = await runVPN(environment.vpnPath, arguments, started: started)
+        // Without it installed, every command fails, and that's been reported already.
+        if environment.cliInstalled {
+            let name = CLIProblem.name(arguments)
+            if code == -1 {
+                report(CLIProblem.couldNotRun(command: name))
+            } else if Self.crashed(code, output) {
+                report(CLIProblem.crashed(command: name, status: code))
+            }
+        }
+        return (code, output)
+    }
+
+    /// Crashed, rather than failing with a message or being stopped.
+    static func crashed(_ status: Int32, _ output: String) -> Bool {
+        let signals = [SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGBUS, SIGSEGV]
+        return signals.contains { status == 128 + $0 } || (status != 0 && output.contains("Traceback (most recent call last)"))
+    }
+
+    private var reported: Set<String> = []
+
+    /// Reports each problem once a launch, since polling would otherwise repeat it every few seconds.
+    func report(_ error: Error) {
+        guard reported.insert(String(describing: error)).inserted else { return }
+        environment.report(error)
+    }
+
+    /// Runs a command that prints JSON and decodes it; nil if it fails or prints something else.
+    /// `expected` says a failure is normal, such as listing servers while signed out.
+    private func read<T: Decodable>(_ type: T.Type, _ arguments: [String], expected: Bool = false) async -> T? {
+        let (code, output) = await command(arguments)
+        let name = CLIProblem.name(arguments)
+        guard code == 0 else {
+            // Crashes are reported already, and it's stopped by a signal when you log out or cancel.
+            if !expected, environment.cliInstalled, code > 0, code < 128, !Self.crashed(code, output) {
+                report(CLIProblem.failed(command: name, status: code))
+            }
+            return nil
+        }
+        do {
+            return try JSONDecoder().decode(type, from: Data(output.utf8))
+        } catch {
+            report(CLIProblem.unreadable(command: name, reason: CLIProblem.reason(error)))
+            return nil
+        }
     }
 
     func refresh(force: Bool = false) async {
         guard busy == nil || force else { return }
-        let (code, output) = await command(["status", "--json"])
-        if code == 0, let decoded = try? JSONDecoder().decode(Status.self, from: Data(output.utf8)) {
+        if let decoded = await read(Status.self, ["status", "--json"]) {
             status = decoded
         }
         await loadSettings()
@@ -253,15 +297,13 @@ final class VPN: ObservableObject {
     }
 
     func loadSettings() async {
-        let (code, output) = await command(["settings", "--json"])
-        if code == 0, let decoded = try? JSONDecoder().decode(Settings.self, from: Data(output.utf8)) {
+        if let decoded = await read(Settings.self, ["settings", "--json"]) {
             settings = decoded
         }
     }
 
     func loadCountries() async {
-        let (code, output) = await command(["list", "--json"])
-        if code == 0, let decoded = try? JSONDecoder().decode([Country].self, from: Data(output.utf8)) {
+        if let decoded = await read([Country].self, ["list", "--json"], expected: account == nil) {
             countries = decoded
         }
     }
@@ -277,7 +319,7 @@ final class VPN: ObservableObject {
             }
             running = nil
             // Cancelled: the disconnect that cancelled it says how that went.
-            if code == SIGTERM && cancelled == label {
+            if code == 128 + SIGTERM && cancelled == label {
                 cancelled = nil
                 return
             }
@@ -326,8 +368,7 @@ final class VPN: ObservableObject {
     func loadServers(_ code: String) async {
         let key = "\(mode ?? "")\(code)"
         guard serverLists[key] == nil else { return }
-        let (status, output) = await command(["servers"] + modeWords + [code, "--json"])
-        if status == 0, let decoded = try? JSONDecoder().decode([City].self, from: Data(output.utf8)) {
+        if let decoded = await read([City].self, ["servers"] + modeWords + [code, "--json"], expected: account == nil) {
             serverLists[key] = decoded
         }
     }
@@ -496,6 +537,7 @@ final class VPN: ObservableObject {
             if on { try environment.loginItem.register() } else { try environment.loginItem.unregister() }
         } catch {
             message = "Couldn't change Open at Login: \(error.localizedDescription)"
+            report(error)
         }
         openAtLogin = environment.loginItem.enabled
     }
@@ -542,10 +584,10 @@ final class VPN: ObservableObject {
     private var signedIn = false
 
     func loadAccount() async {
-        let (code, output) = await command(["account", "--json"])
-        // Keeps the last known account if the CLI fails, rather than showing the sign-in form.
-        if code == 0 {
-            account = try? JSONDecoder().decode(Account.self, from: Data(output.utf8))
+        // Signed out, it prints null. Keeps the last known account if the CLI fails, rather than showing
+        // the sign-in form.
+        if let decoded = await read(Account?.self, ["account", "--json"]) {
+            account = decoded
         }
         accountLoaded = true
     }
@@ -571,9 +613,12 @@ final class VPN: ObservableObject {
                 Task { @MainActor [weak self] in self?.signInReplied(line) }
             }
         }
-        process.terminationHandler = { _ in
+        process.terminationHandler = { process in
+            // Cancelling stops it with SIGTERM, which isn't a crash.
+            let status = process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if Self.crashed(status, "") { self.report(CLIProblem.crashed(command: "signin", status: status)) }
                 self.signInProcess = nil
                 self.signInInput = nil
                 // Signed in, it stays put until the account's loaded, rather than flashing the form.
@@ -583,6 +628,7 @@ final class VPN: ObservableObject {
         do {
             try process.run()
         } catch {
+            report(CLIProblem.couldNotRun(command: "signin"))
             signIn = .form
             signInError = "Couldn't run \(environment.vpnPath)"
             return

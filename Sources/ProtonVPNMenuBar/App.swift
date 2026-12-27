@@ -58,7 +58,8 @@ extension AppEnvironment {
                         continuation.resume(returning: (error == nil, result?.stringValue ?? (error?[NSAppleScript.errorMessage] as? String ?? "")))
                     }
                 }
-            })
+            },
+            report: { CrashReports.capture($0) })
     }()
 }
 

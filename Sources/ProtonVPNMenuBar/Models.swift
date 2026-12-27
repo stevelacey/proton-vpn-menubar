@@ -16,6 +16,8 @@ struct AppEnvironment {
     var loginItem: LoginItem
     /// Runs a command as root, with macOS asking for an administrator's password.
     var runAsAdministrator: @Sendable (String) async -> (ok: Bool, output: String)
+    /// Reports an error that shouldn't happen, if crash reports are on.
+    var report: @Sendable (Error) -> Void = { _ in }
 
     var cliInstalled: Bool { FileManager.default.isExecutableFile(atPath: vpnPath) }
 
@@ -159,7 +161,9 @@ func runVPN(_ vpnPath: String, _ arguments: [String], started: (@Sendable (Proce
             started?(process)
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+            // Killed by a signal, it gets a shell's status for that, to tell it from an exit status.
+            let status = process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
+            continuation.resume(returning: (status, String(decoding: data, as: UTF8.self)))
         }
     }
 }
