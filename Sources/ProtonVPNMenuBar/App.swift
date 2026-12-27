@@ -6,6 +6,11 @@ struct ProtonVPNMenuBar: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @StateObject private var vpn = VPN.shared
 
+    /// Before anything else, so that crashes while starting are reported too.
+    init() {
+        CrashReports.start(settingsDirectory: AppEnvironment.live.settingsDirectory, version: AppEnvironment.live.version)
+    }
+
     var body: some Scene {
         MenuBarExtra {
             Panel(vpn: vpn)
