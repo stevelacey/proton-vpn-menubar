@@ -23,6 +23,13 @@ jobs:
           ./build --universal
           ditto -c -k --keepParent ".build/Proton VPN Menu Bar.app" "ProtonVPNMenuBar-$version.zip"
 
+      - name: Upload debug symbols to Sentry
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          curl -sfL https://sentry.io/get-cli/ | INSTALL_DIR="$RUNNER_TEMP" bash
+          "$RUNNER_TEMP/sentry-cli" debug-files upload --org stevelacey --project proton-vpn-menubar --wait .build/ProtonVPNMenuBar.dSYM
+
       - name: Create the release with the app
         id: upload
         env:

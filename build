@@ -18,5 +18,8 @@ for target in "${targets[@]}"; do
     binaries+=(".build/${target%%14.0}/release/ProtonVPNMenuBar")
 done
 lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/ProtonVPNMenuBar"
+# Debug symbols for crash reports, kept beside the app rather than shipped in it.
+rm -rf ".build/ProtonVPNMenuBar.dSYM"
+dsymutil "$app/Contents/MacOS/ProtonVPNMenuBar" -o ".build/ProtonVPNMenuBar.dSYM"
 codesign --force --sign - "$app"
 echo "$app"
