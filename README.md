@@ -47,6 +47,12 @@ Or download the app from [releases](https://github.com/stevelacey/proton-vpn-men
 
 Requires macOS 14 or later.
 
+## Crash reports
+
+The app sends anonymous crash and error reports to [Sentry](https://sentry.io), with usernames taken out of file
+paths. It follows Proton's setting, so you can turn them off with
+`protonvpn config set anonymous-crash-reports off` and reopen the app.
+
 ## Development
 
 ```sh
