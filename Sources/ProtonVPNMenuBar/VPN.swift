@@ -606,14 +606,20 @@ final class VPN: ObservableObject {
         process.standardOutput = output
         process.standardError = output
         let buffer = LineBuffer()
+        // It's over once it has exited and all it printed has been read, so a last "ok" isn't lost to
+        // the exit being handled first.
+        let finished = DispatchGroup()
+        finished.enter()
+        finished.enter()
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
+            guard !data.isEmpty else { handle.readabilityHandler = nil; finished.leave(); return }
             for line in buffer.append(data) {
                 Task { @MainActor [weak self] in self?.signInReplied(line) }
             }
         }
-        process.terminationHandler = { process in
+        process.terminationHandler = { _ in finished.leave() }
+        finished.notify(queue: .main) {
             // Cancelling stops it with SIGTERM, which isn't a crash.
             let status = process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
             Task { @MainActor [weak self] in
