@@ -568,9 +568,10 @@ final class VPN: ObservableObject {
         busy = "Setting up…"
         Task {
             let (status, output) = await environment.runAsAdministrator(command)
-            busy = nil
             if !status, !output.contains("User canceled") { message = output }
+            // Busy until it's checked, so an earlier check can't land after a later one.
             await checkSetup()
+            busy = nil
         }
     }
 
