@@ -8,7 +8,7 @@ on:
 jobs:
   release:
     name: Publish GitHub release
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     permissions:
       contents: write
     outputs:
